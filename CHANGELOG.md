@@ -1,8 +1,12 @@
 # Changelog
 
+## SemVer v0.1.1
+
+- 2026-12-10 (4e008c2): feat: add new icon for the app
+
 ## SemVer v0.1.0
 
-- 2026-12-10 (5707a73): initial commit
+- 2026-12-10 (13f64ad): initial commit
 
 ## Unreleased
 
