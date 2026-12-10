@@ -4,14 +4,20 @@ import PyInstaller.__main__
 
 
 def main() -> None:
-    args = sys.argv[1:] if len(sys.argv) > 1 else [
-        "--noconfirm",
-        "--onedir",
-        "--windowed",
-        "src/main.py",
-        "--name",
-        "NotenKnacker",
-    ]
+    args = (
+        sys.argv[1:]
+        if len(sys.argv) > 1
+        else [
+            "--noconfirm",
+            "--onedir",
+            "--windowed",
+            "--paths",
+            ".",
+            "src/main.py",
+            "--name",
+            "NotenKnacker",
+        ]
+    )
     PyInstaller.__main__.run(args)
 
 

@@ -1,13 +1,18 @@
 [project]
 name = "NotenKnacker"
-version = "0.1.1"
+version = "0.3.1"
 description = "A python based audio to note transcription app."
 requires-python = ">=3.11"
 authors = [
     { name = "Daniel Rösch", email = "daniel.roesch91@gmail.com" }
 ]
 dependencies = [
+    "librosa>=0.11.0",
+    "music21>=10.5.2",
+    "numpy>=2.4.6",
     "pyside6",
+    "sounddevice>=0.5.6",
+    "soundfile>=0.14.0",
 ]
 
 [project.scripts]
@@ -23,6 +28,7 @@ dev = [
     "pytest>=8.0",
     "pyinstaller>=6.0",
     "ruff>=0.6",
+    "pytest-qt>=4.5.0",
 ]
 
 [build-system]

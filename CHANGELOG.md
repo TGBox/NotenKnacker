@@ -1,8 +1,12 @@
 # Changelog
 
+## SemVer v0.3.1
+
+- 2026-12-10 (56ca7d0): feat: add first draft
+
 ## SemVer v0.1.1
 
-- 2026-12-10 (4e008c2): feat: add new icon for the app
+- 2026-12-10 (0fc6697): feat: add new icon for the app
 
 ## SemVer v0.1.0
 
