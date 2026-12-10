@@ -1,8 +1,13 @@
 # Changelog
 
+## SemVer v0.4.0
+
+- 2026-12-10 (f64e378): feat: add music export
+
 ## SemVer v0.3.1
 
-- 2026-12-10 (56ca7d0): feat: add first draft
+- 2026-12-10 (c60599b): Merge pull request #1 from TGBox/develop
+- 2026-12-10 (0e2d77a): feat: add first draft
 
 ## SemVer v0.1.1
 

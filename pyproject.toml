@@ -1,6 +1,6 @@
 [project]
 name = "NotenKnacker"
-version = "0.3.1"
+version = "0.4.0"
 description = "A python based audio to note transcription app."
 requires-python = ">=3.11"
 authors = [

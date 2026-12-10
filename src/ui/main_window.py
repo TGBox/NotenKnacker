@@ -2,15 +2,26 @@
 
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, QThread, QTimer, Slot
-from PySide6.QtGui import QAction, QCloseEvent, QDragEnterEvent, QDropEvent, QKeySequence
+from PySide6.QtCore import QSettings, QThread, QTimer, QUrl, Slot
+from PySide6.QtGui import (
+    QAction,
+    QCloseEvent,
+    QDesktopServices,
+    QDragEnterEvent,
+    QDropEvent,
+    QKeySequence,
+)
 from PySide6.QtWidgets import (
+    QComboBox,
     QFileDialog,
+    QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QToolBar,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -18,11 +29,17 @@ from PySide6.QtWidgets import (
 from src.audio.clip import AudioClip
 from src.audio.loader import SUPPORTED_EXTENSIONS, save_wav
 from src.audio.recorder import Recorder, RecorderError
+from src.export.musicxml import write_musicxml
+from src.export.pdf import MUSESCORE_DOWNLOAD_URL, find_musescore
+from src.export.text import export_text
 from src.transcription.formatting import note_names, summary_line
 from src.transcription.models import Transcription
+from src.transcription.naming import Accidentals, Language, Notation
 from src.ui.theme import Theme, stylesheet, waveform_colors
 from src.ui.waveform_view import WaveformView
-from src.ui.workers import LoadAudioWorker, TranscribeWorker
+from src.ui.workers import LoadAudioWorker, PdfExportWorker, TranscribeWorker
+
+Worker = LoadAudioWorker | TranscribeWorker | PdfExportWorker
 
 LIVE_REFRESH_MS = 100
 
@@ -42,7 +59,8 @@ class MainWindow(QMainWindow):
         self.clip: AudioClip | None = None
         self.transcription: Transcription | None = None
         self._worker_thread: QThread | None = None
-        self._worker: LoadAudioWorker | TranscribeWorker | None = None
+        self._worker: Worker | None = None
+        self.source_name = ""
 
         self.waveform = WaveformView()
         self.info_label = QLabel("Öffne eine Audiodatei oder starte eine Aufnahme.")
@@ -50,7 +68,10 @@ class MainWindow(QMainWindow):
         central = QWidget()
         layout = QVBoxLayout(central)
         layout.addWidget(self.waveform)
-        layout.addWidget(self.info_label)
+        info_row = QHBoxLayout()
+        info_row.addWidget(self.info_label, 1)
+        info_row.addWidget(self._create_notation_boxes())
+        layout.addLayout(info_row)
         self.result_view = QPlainTextEdit(readOnly=True)
         self.result_view.setObjectName("resultView")
         self.result_view.setPlaceholderText("Hier erscheinen die erkannten Noten.")
@@ -92,9 +113,61 @@ class MainWindow(QMainWindow):
             toolbar.addAction(action)
         toolbar.addSeparator()
         toolbar.addAction(self.transcribe_action)
+        toolbar.addWidget(self._create_export_button())
         toolbar.addSeparator()
         toolbar.addAction(self.theme_action)
         toolbar.addAction(self.fullscreen_action)
+
+    def _create_export_button(self) -> QToolButton:
+        self.export_text_action = QAction("Als Text (.txt) …", self)
+        self.export_text_action.triggered.connect(self.export_text_file)
+        self.export_xml_action = QAction("Als MusicXML (.musicxml) …", self)
+        self.export_xml_action.triggered.connect(self.export_musicxml_file)
+        self.export_pdf_action = QAction("Als Notenblatt (.pdf) …", self)
+        self.export_pdf_action.triggered.connect(self.export_pdf_file)
+        menu = QMenu(self)
+        menu.addActions([self.export_pdf_action, self.export_text_action, self.export_xml_action])
+        self.export_button = QToolButton(self)
+        self.export_button.setText("⤓ Exportieren")
+        self.export_button.setMenu(menu)
+        self.export_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.export_button.setEnabled(False)
+        return self.export_button
+
+    def _create_notation_boxes(self) -> QWidget:
+        box = QWidget()
+        row = QHBoxLayout(box)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.language_box = QComboBox()
+        self.language_box.addItem("Deutsch (H, Fis, B)", Language.GERMAN.value)
+        self.language_box.addItem("Englisch (B, F#, Bb)", Language.ENGLISH.value)
+        self.accidentals_box = QComboBox()
+        self.accidentals_box.addItem("Vorzeichen nach Tonart", Accidentals.AUTO.value)
+        self.accidentals_box.addItem("Immer ♯ (Dis / D#)", Accidentals.SHARPS.value)
+        self.accidentals_box.addItem("Immer ♭ (Es / Eb)", Accidentals.FLATS.value)
+        for combo, setting in (
+            (self.language_box, "language"),
+            (self.accidentals_box, "accidentals"),
+        ):
+            index = combo.findData(self.settings.value(setting))
+            combo.setCurrentIndex(max(index, 0))
+            combo.currentIndexChanged.connect(self._on_notation_changed)
+        row.addWidget(QLabel("Notation:"))
+        row.addWidget(self.language_box)
+        row.addWidget(self.accidentals_box)
+        return box
+
+    @property
+    def notation(self) -> Notation:
+        return Notation(
+            Language(self.language_box.currentData()),
+            Accidentals(self.accidentals_box.currentData()),
+        )
+
+    def _on_notation_changed(self) -> None:
+        self.settings.setValue("language", self.language_box.currentData())
+        self.settings.setValue("accidentals", self.accidentals_box.currentData())
+        self._show_transcription()
 
     def _restore_geometry(self) -> None:
         geometry = self.settings.value("geometry")
@@ -119,7 +192,9 @@ class MainWindow(QMainWindow):
 
     def set_clip(self, clip: AudioClip, source: str) -> None:
         self.clip = clip
+        self.source_name = source
         self.transcription = None
+        self.export_button.setEnabled(False)
         self.result_view.clear()
         self.transcribe_action.setEnabled(not clip.is_empty)
         self.waveform.set_samples(clip.samples)
@@ -181,11 +256,102 @@ class MainWindow(QMainWindow):
     def _on_transcribed(self, result: Transcription) -> None:
         self._finish_worker()
         self.transcription = result
+        self.export_button.setEnabled(bool(result.notes))
+        self._show_transcription()
+        self.statusBar().showMessage("Noten erkannt", 5000)
+
+    def _show_transcription(self) -> None:
+        result = self.transcription
+        if result is None:
+            return
         if not result.notes:
             self.result_view.setPlainText("Keine Noten erkannt. Ist die Aufnahme laut genug?")
-        else:
-            self.result_view.setPlainText(f"{summary_line(result)}\n\n{note_names(result)}")
-        self.statusBar().showMessage("Noten erkannt", 5000)
+            return
+        notation = self.notation
+        self.result_view.setPlainText(
+            f"{summary_line(result, notation)}\n\n{note_names(result, notation)}"
+        )
+
+    # --- export -------------------------------------------------------------
+
+    def _ask_export_path(self, caption: str, suffix: str, file_filter: str) -> Path | None:
+        stem = Path(self.source_name).stem or "noten"
+        start = Path(self.settings.value("export_dir", str(Path.home()))) / f"{stem}{suffix}"
+        path, _ = QFileDialog.getSaveFileName(self, caption, str(start), file_filter)
+        if not path:
+            return None
+        target = Path(path).with_suffix(suffix)
+        self.settings.setValue("export_dir", str(target.parent))
+        return target
+
+    def export_text_file(self) -> None:
+        if self.transcription is None:
+            return
+        path = self._ask_export_path("Als Text speichern", ".txt", "Text (*.txt)")
+        if path:
+            text = export_text(self.transcription, self.notation, Path(self.source_name).stem)
+            path.write_text(text, encoding="utf-8")
+            self.statusBar().showMessage(f"Gespeichert: {path.name}", 5000)
+
+    def export_musicxml_file(self) -> None:
+        if self.transcription is None:
+            return
+        path = self._ask_export_path("Als MusicXML speichern", ".musicxml", "MusicXML (*.musicxml)")
+        if path:
+            write_musicxml(self.transcription, self.notation, path, Path(self.source_name).stem)
+            self.statusBar().showMessage(f"Gespeichert: {path.name}", 5000)
+
+    def export_pdf_file(self) -> None:
+        if self.transcription is None or self.is_busy:
+            return
+        musescore = self._locate_musescore()
+        if musescore is None:
+            return
+        path = self._ask_export_path("Als Notenblatt speichern", ".pdf", "PDF (*.pdf)")
+        if path is None:
+            return
+        self.statusBar().showMessage("Erzeuge Notenblatt mit MuseScore …")
+        worker = PdfExportWorker(
+            self.transcription, self.notation, path, Path(self.source_name).stem, musescore
+        )
+        worker.finished.connect(self._on_pdf_exported)
+        worker.failed.connect(self._on_pdf_failed)
+        self._start_worker(worker)
+
+    def _locate_musescore(self) -> Path | None:
+        found = find_musescore(self.settings.value("musescore_path"))
+        if found is not None:
+            return found
+        answer = QMessageBox.question(
+            self,
+            "MuseScore nicht gefunden",
+            "Für das PDF-Notenblatt wird das kostenlose Programm MuseScore benötigt.\n\n"
+            "Ja: MuseScore-Programmdatei selbst auswählen\n"
+            "Nein: Download-Seite öffnen",
+            QMessageBox.StandardButton.Yes
+            | QMessageBox.StandardButton.No
+            | QMessageBox.StandardButton.Cancel,
+        )
+        if answer == QMessageBox.StandardButton.No:
+            QDesktopServices.openUrl(QUrl(MUSESCORE_DOWNLOAD_URL))
+        elif answer == QMessageBox.StandardButton.Yes:
+            path, _ = QFileDialog.getOpenFileName(self, "MuseScore auswählen", "", "Programme (*)")
+            if path:
+                self.settings.setValue("musescore_path", path)
+                return Path(path)
+        return None
+
+    @Slot(object)
+    def _on_pdf_exported(self, path: Path) -> None:
+        self._finish_worker()
+        self.statusBar().showMessage(f"Notenblatt gespeichert: {path.name}", 5000)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    @Slot(str)
+    def _on_pdf_failed(self, message: str) -> None:
+        self._finish_worker()
+        self.statusBar().showMessage("PDF-Export fehlgeschlagen")
+        QMessageBox.warning(self, "PDF-Export fehlgeschlagen", message)
 
     @Slot(str)
     def _on_transcribe_failed(self, message: str) -> None:
@@ -200,7 +366,7 @@ class MainWindow(QMainWindow):
     def is_busy(self) -> bool:
         return self._worker_thread is not None
 
-    def _start_worker(self, worker: LoadAudioWorker | TranscribeWorker) -> None:
+    def _start_worker(self, worker: Worker) -> None:
         """Run worker.run() on a fresh QThread.
 
         Connect the worker's signals to bound methods of this window (not lambdas)
@@ -229,6 +395,8 @@ class MainWindow(QMainWindow):
         self.record_action.setEnabled(not busy)
         has_clip = self.clip is not None and not self.clip.is_empty
         self.transcribe_action.setEnabled(not busy and has_clip)
+        has_notes = self.transcription is not None and bool(self.transcription.notes)
+        self.export_button.setEnabled(not busy and has_notes)
 
     # --- recording ----------------------------------------------------------
 
