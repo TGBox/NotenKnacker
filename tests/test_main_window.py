@@ -73,3 +73,29 @@ def test_transcription_shows_note_names(window, qtbot) -> None:
     assert not window.is_busy
     assert "C4 E4 G4" in window.result_view.toPlainText()
     assert "Tonart:" in window.result_view.toPlainText()
+
+
+def test_notation_switch_updates_names(window) -> None:
+    from src.transcription.models import Note, Transcription
+
+    window.set_clip(AudioClip(np.zeros(100, dtype=np.float32), 44_100), "x")
+    window._on_transcribed(Transcription(notes=[Note(70, 0, 0.5), Note(71, 0.5, 1)], key_tonic=0))
+    assert "Ais4 H4" in window.result_view.toPlainText()
+    window.language_box.setCurrentIndex(1)
+    assert "A#4 B4" in window.result_view.toPlainText()
+    window.accidentals_box.setCurrentIndex(2)
+    assert "Bb4 B4" in window.result_view.toPlainText()
+    assert window.export_button.isEnabled()
+
+
+def test_export_text_file(window, monkeypatch, tmp_path) -> None:
+    from PySide6.QtWidgets import QFileDialog
+
+    from src.transcription.models import Note, Transcription
+
+    window.set_clip(AudioClip(np.zeros(100, dtype=np.float32), 44_100), "lied.wav")
+    window._on_transcribed(Transcription(notes=[Note(60, 0, 0.5)]))
+    target = tmp_path / "out.txt"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(target), ""))
+    window.export_text_file()
+    assert "C4" in target.read_text(encoding="utf-8")

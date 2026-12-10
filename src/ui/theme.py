@@ -46,6 +46,10 @@ def stylesheet(theme: Theme) -> str:
     QPlainTextEdit#resultView {{ background: {p["panel"]}; color: {p["text"]};
                                  border: 1px solid {p["border"]}; border-radius: 4px;
                                  font-family: Consolas, monospace; padding: 4px; }}
+    QComboBox {{ background: {p["panel"]}; color: {p["text"]}; border: 1px solid {p["border"]};
+                 border-radius: 4px; padding: 3px 8px; }}
+    QComboBox QAbstractItemView, QMenu {{ background: {p["panel"]}; color: {p["text"]};
+                 selection-background-color: {p["accent"]}; selection-color: #ffffff; }}
     QLabel#infoLabel {{ color: {p["muted"]}; padding: 8px; }}
     """
 

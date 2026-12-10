@@ -4,7 +4,14 @@ import pytest
 from src.audio.clip import AudioClip
 from src.transcription.analysis import estimate_key, fold_tempo
 from src.transcription.models import Note
-from src.transcription.naming import key_name, note_name
+from src.transcription.naming import (
+    Accidentals,
+    Language,
+    Notation,
+    chord_name,
+    key_name,
+    note_name,
+)
 from src.transcription.pitch import transcribe
 from src.transcription.segmentation import estimate_tuning_offset, segment_notes
 
@@ -19,9 +26,33 @@ def track(*parts: tuple[float | None, int]) -> np.ndarray:
 def test_german_note_names() -> None:
     assert note_name(60) == "C4"
     assert note_name(71) == "H4"
-    assert note_name(70) == "B4"
+    assert note_name(70) == "Ais4"
+    assert note_name(70, use_flats=True) == "B4"
     assert note_name(66) == "Fis4"
     assert note_name(63, use_flats=True) == "Es4"
+
+
+def test_english_note_names() -> None:
+    english = Notation(Language.ENGLISH)
+    assert note_name(71, notation=english) == "B4"
+    assert note_name(70, notation=english) == "A#4"
+    assert note_name(70, use_flats=True, notation=english) == "Bb4"
+    assert note_name(61, use_flats=True, notation=english) == "Db4"
+
+
+def test_accidental_preference() -> None:
+    assert Notation().uses_flats(5, True)  # F major -> auto flats
+    assert not Notation().uses_flats(2, True)  # D major -> auto sharps
+    assert Notation(accidentals=Accidentals.SHARPS).uses_flats(5, True) is False
+    assert Notation(accidentals=Accidentals.FLATS).uses_flats(2, True) is True
+
+
+def test_english_key_and_chord_names() -> None:
+    english = Notation(Language.ENGLISH)
+    assert key_name(6, False, english) == "F# minor"
+    assert key_name(10, True, english) == "Bb major"
+    assert chord_name(11, True, False, english) == "Bm"
+    assert chord_name(11, True, False) == "Hm"
 
 
 def test_german_key_names() -> None:
